@@ -124,7 +124,7 @@ function aplicarManual(v) {
   const manter = new Set();
   m.plano.forEach(([nome, km, meses]) => {
     const p = antigos.find(x => !manter.has(x.id) && chave(x.nome) === chave(nome));
-    if (p) { Object.assign(p, { nome, km, meses }); manter.add(p.id); }
+    if (p) { Object.assign(p, { nome, km, meses, dias: 0 }); manter.add(p.id); }
     else { const n = { id: uid(), veiculo: v.id, nome, km, meses, ultData: '', ultKm: '' }; db.plano.push(n); manter.add(n.id); }
   });
   db.plano = db.plano.filter(p => p.veiculo !== v.id || manter.has(p.id) || usado(p));
@@ -230,10 +230,12 @@ function situacao(item, v) {
   const pesa = (n, t) => { partes.push(t); pior = Math.min(pior, n); };
   if (+p.km && p.ultKm !== '') { const r = +p.ultKm + +p.km - kmAtual(v); pesa(r / +p.km, r < 0 ? `passou ${dec(-r, 0)} km` : `faltam ${dec(r, 0)} km`); }
   let venc = '';
-  if (+p.meses && p.ultData) { venc = addMeses(p.ultData, +p.meses); const d = dias(hoje(), venc); pesa(d / (+p.meses * 30), d < 0 ? `venceu ${quando(venc)}` : br(venc)); }
+  if ((+p.meses || +p.dias) && p.ultData) { venc = addDias(addMeses(p.ultData, +p.meses || 0), +p.dias || 0); const d = dias(hoje(), venc); pesa(d / (dias(p.ultData, venc) || 1), d < 0 ? `venceu ${quando(venc)}` : `${br(venc)} (${quando(venc)})`); }
   if (pior === 9) return { n: 1, cls: 'small', txt: 'Sem registro', resta: 'complete km ou data' };
   return { n: pior, venc, cls: pior < 0 ? 'red' : pior <= .15 ? 'warn' : 'ok', txt: pior < 0 ? 'Vencido' : pior <= .15 ? 'Está perto' : 'Em dia', resta: partes.join(' · ') };
 }
+
+const prazo = p => [+p.meses ? p.meses + (+p.meses === 1 ? ' mês' : ' meses') : '', +p.dias ? p.dias + (+p.dias === 1 ? ' dia' : ' dias') : ''].filter(Boolean).join(' e ');
 
 /* MG 2027: Resolução SEF 6.097/2026. Vencimentos por final de placa */
 const CAL = { 1: ['02-15', '03-15', '04-14'], 2: ['02-15', '03-15', '04-14'], 3: ['02-16', '03-16', '04-15'], 4: ['02-16', '03-16', '04-15'], 5: ['02-17', '03-17', '04-16'], 6: ['02-17', '03-17', '04-16'], 7: ['02-18', '03-18', '04-19'], 8: ['02-18', '03-18', '04-19'], 9: ['02-19', '03-19', '04-20'], 0: ['02-19', '03-19', '04-20'] };
@@ -283,7 +285,7 @@ function manutencao(i, item) {
 }
 const CATS = ['Seguro', 'IPVA', 'Licenciamento', 'Estacionamento', 'Pedágio', 'Lavagem', 'Acessórios', 'Documentação', 'Financiamento', 'Outros'];
 const despesa = i => { if (precisa()) editar('despesas', 'despesa', [{ k: 'cat', t: 'Categoria', tipo: 'select', op: CATS }, { k: 'desc', t: 'Descrição' }, { k: 'data', t: 'Data', tipo: 'date', req: true }, { k: 'total', t: 'Valor (R$)', tipo: 'money', req: true }], i, { veiculo: atual().id, data: hoje() }); };
-const PLC = [{ k: 'nome', t: 'Item', req: true }, { k: 'km', t: 'A cada quantos km (0 = não usa)', tipo: 'number' }, { k: 'meses', t: 'A cada quantos meses (0 = não usa)', tipo: 'number' }, { k: 'ultData', t: 'Última vez (data)', tipo: 'date' }, { k: 'ultKm', t: 'Última vez (km)', tipo: 'number' }];
+const PLC = [{ k: 'nome', t: 'Item', req: true }, { k: 'km', t: 'A cada quantos km (0 = não usa)', tipo: 'number' }, { k: 'meses', t: 'A cada quantos meses (0 = não usa)', tipo: 'number' }, { k: 'dias', t: 'E/ou a cada quantos dias (0 = não usa)', tipo: 'number' }, { k: 'ultData', t: 'Última vez (data)', tipo: 'date' }, { k: 'ultKm', t: 'Última vez (km)', tipo: 'number' }];
 const NAT = { Leve: [88.38, 3], 'Média': [130.16, 4], Grave: [195.23, 5], 'Gravíssima': [293.47, 7] };
 const multa = i => { if (precisa()) editar('multas', 'multa', [{ k: 'desc', t: 'Infração', req: true }, { k: 'data', t: 'Data da infração', tipo: 'date', req: true }, { k: 'natureza', t: 'Natureza', tipo: 'select', op: Object.keys(NAT) }, { k: 'total', t: 'Valor (vazio = valor da tabela)', tipo: 'money' }, { k: 'venc', t: 'Vencimento', tipo: 'date' }, { k: 'paga', t: 'Já paguei', tipo: 'check' }, { k: 'minha', t: 'Os pontos são da minha CNH', tipo: 'check', v: true }], i, { veiculo: atual().id, data: hoje() }, m => { if (m.total === '') m.total = NAT[m.natureza][0]; }); };
 function pontos() {
@@ -294,12 +296,12 @@ function pontos() {
 const gastos = () => ['abastecimentos', 'manutencoes', 'despesas', 'multas'].flatMap(c => db[c].filter(x => c !== 'multas' || x.paga).map(x => ({ veiculo: x.veiculo, data: x.data, valor: +x.total || 0, tipo: { abastecimentos: 'Combustível', manutencoes: 'Manutenção', despesas: x.cat, multas: 'Multas' }[c], desc: x.desc || x.posto || x.natureza || x.comb || '', km: x.km })));
 
 /* ---------- lembretes, percursos, receitas, vistoria ---------- */
-const CL = [{ k: 'titulo', t: 'Lembrar de', req: true }, { k: 'data', t: 'Na data', tipo: 'date' }, { k: 'km', t: 'Ou ao chegar no km', tipo: 'number' }, { k: 'meses', t: 'Repetir a cada (meses)', tipo: 'number' }, { k: 'cadaKm', t: 'Repetir a cada (km)', tipo: 'number' }];
+const CL = [{ k: 'titulo', t: 'Lembrar de', req: true }, { k: 'data', t: 'Na data', tipo: 'date' }, { k: 'km', t: 'Ou ao chegar no km', tipo: 'number' }, { k: 'meses', t: 'Repetir a cada (meses)', tipo: 'number' }, { k: 'cadaDias', t: 'E/ou repetir a cada (dias)', tipo: 'number' }, { k: 'cadaKm', t: 'Repetir a cada (km)', tipo: 'number' }];
 const lembrete = i => { if (precisa()) editar('lembretes', 'lembrete', CL, i, { veiculo: atual().id }); };
 const venceu = (l, v) => (l.data && l.data <= addDias(hoje(), 7)) || (+l.km && kmAtual(v) >= l.km - 200);
 function concluirLembrete(l) {
   if (!confirm('Concluir: ' + l.titulo + '?')) return;
-  if (+l.meses || +l.cadaKm) { if (+l.meses) l.data = addMeses(hoje(), +l.meses); else l.data = ''; l.km = +l.cadaKm ? kmAtual(atual()) + +l.cadaKm : ''; }
+  if (+l.meses || +l.cadaDias || +l.cadaKm) { if (+l.meses || +l.cadaDias) l.data = addDias(addMeses(hoje(), +l.meses || 0), +l.cadaDias || 0); else l.data = ''; l.km = +l.cadaKm ? kmAtual(atual()) + +l.cadaKm : ''; }
   else db.lembretes = db.lembretes.filter(x => x.id !== l.id);
   commit();
 }
@@ -372,7 +374,7 @@ function vManut() {
   const plano = doV('plano').map(p => ({ p, s: situacao(p, v) })).sort((a, b) => a.s.n - b.s.n);
   const h = porData(doV('manutencoes'));
   return seletor() + `<div class="acts" style="margin-bottom:12px">${bt('+ Serviço feito', () => manutencao(), 'pri')}${bt(ic('lista') + 'Vistoria', vistoriar)}${bt('+ Item no plano', () => editar('plano', 'item', PLC, null, { veiculo: v.id, km: 0, meses: 0 }))}</div><div class="grid">`
-    + caixa('Plano de manutenção', vazio('Toque para informar a última vez ou ajustar o intervalo. ' + (atual().manual ? 'Intervalos do manual da sua moto.' : 'Os prazos são médias; confira o manual.')) + plano.map(({ p, s }) => linha(`${esc(p.nome)}<div class="small">${[+p.km ? dec(+p.km, 0) + ' km' : '', +p.meses ? p.meses + (+p.meses === 1 ? ' mês' : ' meses') : ''].filter(Boolean).join(' ou ')} · ${s.resta}</div>`, `<span class="tag ${s.cls}">${s.txt}</span>`, () => editar('plano', 'item', PLC, p))).join(''))
+    + caixa('Plano de manutenção', vazio('Toque para informar a última vez ou ajustar o intervalo. ' + (atual().manual ? 'Intervalos do manual da sua moto.' : 'Os prazos são médias; confira o manual.')) + plano.map(({ p, s }) => linha(`${esc(p.nome)}<div class="small">${[+p.km ? dec(+p.km, 0) + ' km' : '', prazo(p)].filter(Boolean).join(' ou ')} · ${s.resta}</div>`, `<span class="tag ${s.cls}">${s.txt}</span>`, () => editar('plano', 'item', PLC, p))).join(''))
     + caixa('Vistorias', porData(doV('vistorias')).slice(0, 8).map(x => linha(`${br(x.data)}<div class="small">${esc([x.ruins.length ? 'Verificar: ' + x.ruins.join(', ') : 'Tudo OK', x.obs].filter(Boolean).join(' · '))}</div>`, '', () => { if (confirm('Excluir esta vistoria?')) { db.vistorias = db.vistorias.filter(q => q.id !== x.id); commit(); } })).join('') || vazio('Nenhuma vistoria.')) + caixa('Histórico de serviços', h.length ? h.map(m => linha(`${esc(db.plano.find(p => p.id === m.item)?.nome || m.desc || 'Serviço')}<div class="small">${br(m.data)} ${m.km ? '· ' + dec(+m.km, 0) + ' km' : ''} ${esc(m.oficina || '')}${m.garantia && m.garantia >= hoje() ? ' · garantia até ' + br(m.garantia) : ''}</div>`, m.total !== '' ? brl(m.total) : '', () => manutencao(m))).join('') : vazio('Nada registrado.')) + '</div>';
 }
 function vDocs() {
