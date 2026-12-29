@@ -103,6 +103,90 @@ function sosCaixa() {
   const editarSos = () => form('Ficha de emergência', [{ k: 'sangue', t: 'Tipo sanguíneo' }, { k: 'nome', t: 'Contato de emergência' }, { k: 'tel', t: 'Telefone do contato' }, { k: 'obs', t: 'Alergias, remédios, plano de saúde', tipo: 'area' }], s, o => { db.cfg.sos = o; });
   return caixa('Emergência', (s.sangue ? linha('Tipo sanguíneo', esc(s.sangue)) : '') + (s.nome ? linha('Avisar', esc(s.nome)) : '') + (s.obs ? linha(esc(s.obs)) : '') + (fone(s.tel) ? link('tel:' + fone(s.tel), 'Ligar para o contato') : '') + link('tel:192', 'SAMU 192') + link('tel:193', 'Bombeiros 193') + `<div class="acts">${bt('Preencher ficha', editarSos)}</div>`);
 }
+/* ---------- tempo para rodar e previsão no caminho ---------- */
+const HORAS = 'temperature_2m,precipitation_probability,precipitation,wind_gusts_10m,weather_code';
+const previsaoHoras = async c => (await pegar(`https://api.open-meteo.com/v1/forecast?latitude=${c.lat}&longitude=${c.lon}&hourly=${HORAS}&forecast_days=16&timezone=America%2FSao_Paulo`)).hourly;
+function naHora(h, quandoISO) {
+  const i = h.time.indexOf(quandoISO); if (i < 0) return null;
+  return { t: Math.round(h.temperature_2m[i]), chance: h.precipitation_probability[i] ?? 0, mm: h.precipitation[i] || 0, vento: Math.round(h.wind_gusts_10m[i] || 0), cod: h.weather_code[i] };
+}
+function avaliar(p, moto) {
+  const m = []; let n = 0;
+  const pior = (x, txt) => { n = Math.max(n, x); m.push(txt); };
+  if (p.cod >= 95) pior(2, 'risco de temporal');
+  else if (p.mm >= 4 || p.chance >= 80) pior(moto ? 2 : 1, 'chuva provável');
+  else if (p.chance >= 40 || p.mm > 0) pior(1, 'pode chover');
+  if (p.cod === 45 || p.cod === 48) pior(1, 'neblina');
+  if (p.vento >= (moto ? 60 : 80)) pior(2, 'rajadas muito fortes'); else if (moto && p.vento >= 40) pior(1, 'vento forte');
+  if (moto && p.t <= 12) pior(1, 'frio na estrada'); if (p.t >= 33) pior(1, 'calor forte');
+  return { n, motivo: m.join(', ') || 'tempo firme' };
+}
+const VEREDITO = moto => [['ok', moto ? 'Bom para sair de moto' : 'Bom para sair'], ['warn', 'Saia com atenção'], ['red', 'Melhor adiar, se puder']];
+const DICA = (n, moto, motivo) => !moto || !n ? '' : /chov|chuva|temporal/.test(motivo) ? 'Leve capa e luvas, aumente a distância e evite pintura de faixa molhada.' : /vento/.test(motivo) ? 'Reduza a velocidade e cuidado ao passar por caminhões.' : /neblina/.test(motivo) ? 'Farol baixo e mais distância.' : /frio/.test(motivo) ? 'Vá agasalhado, com luvas.' : 'Beba água e faça pausas.';
+const horaISO = (d, h) => `${d}T${String(h).padStart(2, '0')}:00`;
+/* agora, na sua cidade (junto com as outras atualizações) */
+async function rodarWeb() {
+  const c = db.cfg.cidade; if (!c) return;
+  const h = await previsaoHoras(c), agoraH = new Date().getHours();
+  db.cfg.horas = [0, 1, 2, 3, 6].map(k => { const d = new Date(); d.setHours(agoraH + k); const q = horaISO(iso(d), d.getHours()); const p = naHora(h, q); return p && { q, ...p }; }).filter(Boolean);
+}
+rodarWeb.rotulo = 'tempo por hora';
+function rodarCaixa(v) {
+  const moto = v.tipo === 'moto', c = db.cfg.cidade, agoraQ = horaISO(hoje(), new Date().getHours()), l = (db.cfg.horas || []).filter(x => x.q >= agoraQ);
+  if (!c || !l.length) return '';
+  const piores = l.slice(0, 4).map(p => avaliar(p, moto)).sort((a, b) => b.n - a.n)[0], [cls, txt] = VEREDITO(moto)[piores.n];
+  return caixa('Sair agora, em ' + esc(c.nome), `<div class="valor ${cls}">${txt}</div>` + vazio(`Próximas horas: ${piores.motivo}. ${DICA(piores.n, moto, piores.motivo)}`) + l.map(p => linha(`${+p.q.slice(11, 13)}h<div class="small">Chuva ${p.chance}% · rajadas ${p.vento} km/h</div>`, p.t + '°')).join(''));
+}
+/* viagem: saída, meio do caminho e chegada, no horário estimado de cada ponto */
+async function acharCidade(nome) {
+  const [n, uf] = nome.split(/\s*[,\-\/]\s*(?=[A-Za-z]{2}$)/);
+  const l = (await pegar('https://geocoding-api.open-meteo.com/v1/search?count=10&language=pt&countryCode=BR&name=' + encodeURIComponent(n.trim()))).results || [];
+  return l.map(x => ({ nome: x.name, uf: x.admin1 || '', lat: x.latitude, lon: x.longitude }));
+}
+function reta(a, b) { const r = Math.PI / 180, x = (b.lon - a.lon) * r * Math.cos((a.lat + b.lat) * r / 2), y = (b.lat - a.lat) * r; return Math.sqrt(x * x + y * y) * 6371; }
+async function rota(a, b) {
+  try {
+    const j = await pegar(`https://router.project-osrm.org/route/v1/driving/${a.lon},${a.lat};${b.lon},${b.lat}?overview=simplified&geometries=geojson`), r = j.routes[0], g = r.geometry.coordinates, m = g[Math.floor(g.length / 2)];
+    return { km: r.distance / 1000, h: r.duration / 3600, meio: { lat: m[1], lon: m[0] } };
+  } catch (e) { const km = reta(a, b) * 1.3; return { km, h: km / 65, meio: { lat: (a.lat + b.lat) / 2, lon: (a.lon + b.lon) / 2 }, aprox: true }; }
+}
+async function calcularViagem(de, para, dia, hora) {
+  const r = await rota(de, para), saida = new Date(`${dia}T${hora}:00`);
+  const pontos = [['Saída', de.nome, de, 0], ['Meio do caminho', '', r.meio, r.h / 2], ['Chegada', para.nome, para, r.h]];
+  const lista = [];
+  for (const [rot, nome, c, depois] of pontos) {
+    const t = new Date(saida.getTime() + depois * 36e5), q = horaISO(iso(t), t.getHours()), p = naHora(await previsaoHoras(c), q);
+    lista.push({ rot, nome, q, p });
+  }
+  db.cfg.viagem = { de: de.nome, para: para.nome, dia, hora, km: Math.round(r.km), horas: r.h, aprox: !!r.aprox, lista, em: Date.now() };
+}
+function planejarViagem() {
+  const c = db.cfg.cidade;
+  form('Para onde você vai?', [{ k: 'de', t: 'Saindo de (cidade, UF)', req: true }, { k: 'para', t: 'Indo para (cidade, UF)', req: true }, { k: 'dia', t: 'Dia (até 15 dias à frente)', tipo: 'date', req: true }, { k: 'hora', t: 'Horário de saída', tipo: 'time', req: true }], { de: c?.nome || '', dia: hoje(), hora: new Date().toTimeString().slice(0, 5) }, o => {
+    if (o.dia < hoje() || dias(hoje(), o.dia) > 14) { alert('Escolha um dia entre hoje e os próximos 14 dias.'); return false; }
+    setTimeout(async () => {
+      toast('Consultando a previsão…');
+      try {
+        const lados = [c && o.de === c.nome ? [c] : await acharCidade(o.de), await acharCidade(o.para)];
+        if (lados.some(l => !l.length)) return alert('Não achei uma das cidades. Escreva como “Cidade, UF”.');
+        const escolher = () => { const i = lados.findIndex(l => l.length > 1); if (i < 0) return calcularViagem(lados[0][0], lados[1][0], o.dia, o.hora).then(() => { commit(); toast('Previsão pronta'); }).catch(falhou);
+          form(i ? 'Qual destino?' : 'Qual saída?', [{ k: 'x', t: 'Cidade', tipo: 'select', op: lados[i].map((x, n) => [n, `${x.nome} · ${x.uf}`]) }], {}, s => { lados[i] = [lados[i][+s.x]]; setTimeout(escolher); }); };
+        escolher();
+      } catch (e) { falhou(); }
+    });
+  });
+}
+const falhou = () => alert('Não consegui a previsão agora. Confira a internet e tente de novo.');
+function viagemCaixa(v) {
+  const moto = v.tipo === 'moto', x = db.cfg.viagem, botao = `<div class="acts">${bt(ic('rota') + (x ? 'Outra viagem' : 'Vou viajar'), planejarViagem, 'pri')}</div>`;
+  if (!x || x.dia < hoje()) return caixa('Previsão para viagem', vazio('Diga para onde e quando vai. Mostro o tempo na saída, no caminho e na chegada.') + botao);
+  const av = x.lista.filter(l => l.p).map(l => avaliar(l.p, moto)).sort((a, b) => b.n - a.n)[0];
+  const c = consumos(v), kml = c.length ? media(c.map(y => y.kml)) : 0, h = Math.floor(x.horas), min = Math.round((x.horas - h) * 60);
+  return caixa(`${esc(x.de)} → ${esc(x.para)}`, (av ? `<div class="valor ${VEREDITO(moto)[av.n][0]}">${VEREDITO(moto)[av.n][1]}</div>` + vazio(`${av.motivo}. ${DICA(av.n, moto, av.motivo)}`) : vazio('Sem previsão para esse horário.'))
+    + vazio(`${br(x.dia)} às ${x.hora} · cerca de ${x.km} km, ${h} h ${min} min${x.aprox ? ' (distância aproximada)' : ''}${kml ? ` · ${dec(x.km / kml, 1)} L de combustível` : ''}`)
+    + x.lista.map(l => linha(`${l.rot}${l.nome ? ': ' + esc(l.nome) : ''}<div class="small">${br(l.q.slice(0, 10)).slice(0, 5)} ${+l.q.slice(11, 13)}h${l.p ? ` · chuva ${l.p.chance}% · rajadas ${l.p.vento} km/h` : ''}</div>`, l.p ? l.p.t + '°' : '—')).join('')
+    + vazio(`Consultado ${new Date(x.em).toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' })}. A previsão muda: confira de novo antes de sair.`) + botao, 'wide');
+}
 
 /* ---------- ficha do modelo: manual oficial Honda CG 160 Fan/Titan 2021 (D2203-MAN-1255) ---------- */
 const FAN = {
@@ -348,7 +432,7 @@ function vInicio() {
     + `<div class="kpis"><div class="box">Gasto no mês<b>${brl(g.filter(x => x.data.startsWith(mes)).reduce((a, x) => a + x.valor, 0))}</b></div><div class="box">Consumo médio<b>${c.length ? dec(media(c.map(x => x.kml))) + ' km/l' : '—'}</b></div><div class="box">Combustível por km<b>${c.length ? brl(media(c.map(x => x.rkm))) : '—'}</b></div><div class="box">Custo total por km<b>${custoKm(v) ? brl(custoKm(v)) : '—'}</b></div><div class="box">Autonomia (tanque cheio)<b>${c.length && +v.tanque ? dec(media(c.map(x => x.kml)) * v.tanque, 0) + ' km' : '—'}</b></div><div class="box">Pontos na CNH (12 m)<b class="${pt.p >= pt.lim * .7 ? 'red' : ''}">${pt.p} de ${pt.lim}</b></div></div><div class="grid">`
     + caixa('Próximos vencimentos', prox.length ? prox.map(o => linha(`${esc(o.t)}<div class="small">${br(o.data)} · ${quando(o.data)} ${o.valor ? '· ' + esc(o.valor) : ''}</div>`, ic('circulo'), () => { if (confirm('Marcar como pago/feito: ' + o.t + '?')) o.pagar(); })).join('') + vazio('Toque para marcar como pago.') : vazio('Nada pendente.'))
     + caixa('Pede atenção', alertas.length ? alertas.slice(0, 6).map(({ p, s }) => linha(`${esc(p.nome)}<div class="small">${s.resta}</div>`, `<span class="tag ${s.cls}">${s.txt}</span>`, () => manutencao(null, p.id))).join('') : vazio('Nenhum item vencido ou perto de vencer.'))
-    + cuidadosCaixa(v) + orcamentoCaixa(v) + fipeCaixa(v) + tempoCaixa() + painelKm(v) + lembretesCaixa() + caixa('Gastos dos últimos 6 meses', grafico(meses.map(m => [m.slice(5) + '/' + m.slice(2, 4), g.filter(x => x.data.startsWith(m)).reduce((a, x) => a + x.valor, 0)]), n => dec(n, 0)), 'wide') + '</div>';
+    + rodarCaixa(v) + viagemCaixa(v) + cuidadosCaixa(v) + orcamentoCaixa(v) + fipeCaixa(v) + tempoCaixa() + painelKm(v) + lembretesCaixa() + caixa('Gastos dos últimos 6 meses', grafico(meses.map(m => [m.slice(5) + '/' + m.slice(2, 4), g.filter(x => x.data.startsWith(m)).reduce((a, x) => a + x.valor, 0)]), n => dec(n, 0)), 'wide') + '</div>';
 }
 function postos(v) {
   const m = {}; db.abastecimentos.filter(a => a.veiculo === v.id && a.posto && +a.litros).forEach(a => { const k = a.posto.trim() + ' · ' + a.comb; m[k] = m[k] || [0, 0]; m[k][0] += +a.total; m[k][1] += +a.litros; });
@@ -424,5 +508,5 @@ function vMais() {
 }
 /* excluir veículo leva junto os registros dele */
 const limpar = () => { const ids = new Set(db.veiculos.map(v => v.id)); ['abastecimentos', 'manutencoes', 'despesas', 'multas', 'plano', 'lembretes', 'percursos', 'receitas', 'vistorias', 'leituras', 'pneus'].forEach(c => db[c] = db[c].filter(x => ids.has(x.veiculo))); };
-iniciar({ id: 'garagem', nome: 'Minha Garagem', logo: 'carro', colecoes: ['veiculos', 'abastecimentos', 'manutencoes', 'despesas', 'multas', 'plano', 'lembretes', 'percursos', 'receitas', 'vistorias', 'leituras', 'pneus', 'contatos'], fontes: [fipeWeb, dadosWeb], aoAbrir: () => { limpar(); const tinha = atual(); if (tinha) setTimeout(() => { if (!locked && !$('#dlg').open) registrarKm(atual()); }, 400); },
+iniciar({ id: 'garagem', nome: 'Minha Garagem', logo: 'carro', colecoes: ['veiculos', 'abastecimentos', 'manutencoes', 'despesas', 'multas', 'plano', 'lembretes', 'percursos', 'receitas', 'vistorias', 'leituras', 'pneus', 'contatos'], fontes: [rodarWeb, fipeWeb, dadosWeb], aoAbrir: () => { limpar(); const tinha = atual(); if (tinha) setTimeout(() => { if (!locked && !$('#dlg').open) registrarKm(atual()); }, 400); },
   telas: [{ id: 'inicio', nome: 'Início', icone: 'inicio', ver: vInicio }, { id: 'abast', nome: 'Tanque', titulo: 'Abastecimentos', icone: 'bomba', ver: vAbast }, { id: 'manut', nome: 'Revisão', titulo: 'Manutenção', icone: 'chave', ver: vManut }, { id: 'docs', nome: 'Docs', titulo: 'Documentos e multas', icone: 'doc', ver: vDocs }, { id: 'guia', nome: 'Moto/Guia', titulo: 'Ficha e guia', icone: 'livro', ver: vGuia }, { id: 'mais', nome: 'Mais', icone: 'ajustes', ver: vMais }] });
