@@ -1,8 +1,109 @@
+
+/* ---------- ficha do modelo: manual oficial Honda CG 160 Fan/Titan 2021 (D2203-MAN-1255) ---------- */
+const FAN = {
+  nome: 'Honda CG 160 Fan 2021',
+  manual: 'https://www.honda.com.br/pos-venda/motos/sites/customer_service_motos/files/manuais/MP%20CG%20160%20FAN_TITAN%20(2021)%20D2203-MAN-1255_WEB.pdf',
+  padrao: { tanque: 16.1, oleo: '10W-30 SL JASO MA · 1,0 L na troca', pneu: '80/100-18 (diant.) e 90/90-18 (tras.)', libras: '25 / 29 psi (33 com garupa)', combustivel: 'Flex' },
+  ficha: [['Óleo do motor', 'SAE 10W-30 SL ou superior (JASO MA). 1,0 L na troca; 1,2 L após desmontar o motor.'], ['Pneu dianteiro', '80/100-18 · 25 psi · sulco mínimo 1,5 mm'], ['Pneu traseiro', '90/90-18 · 29 psi sozinho, 33 psi com garupa · sulco mínimo 2,0 mm'], ['Corrente', 'Folga de 15 a 25 mm (não rode acima de 50 mm) · 118 elos · pinhão 15, coroa 44'], ['Vela', 'NGK CPR8EA-9 · folga 0,80 a 0,90 mm'], ['Bateria', '12 V 4 Ah (DTZ5)'], ['Fusíveis', 'Principal 15 A · demais 10 A'], ['Folgas', 'Embreagem (manete) 10 a 20 mm · pedal do freio traseiro 20 a 30 mm'], ['Tanque', '16,1 L, com cerca de 3,1 L de reserva'], ['Fluido de freio', 'DOT 4, de embalagem lacrada, trocar a cada 2 anos']],
+  /* [nome, km, meses] */
+  plano: [['Óleo do motor', 6000, 12], ['Filtro de óleo (tela e centrífugo): limpar', 12000, 0], ['Filtro de ar (trocar, não soprar)', 18000, 0], ['Filtro de combustível', 12000, 0], ['Vela de ignição', 12000, 0], ['Folga das válvulas', 6000, 0], ['Corrente: limpar e lubrificar', 1000, 0], ['Calibragem dos pneus', 1000, 1], ['Freios: pastilha e sapata', 6000, 0], ['Fluido de freio (DOT 4)', 0, 24], ['Embreagem, acelerador e cavalete', 6000, 0], ['Rodas, pneus, suspensões e guia da corrente', 6000, 0], ['Coluna de direção, suspensões e articulações (revisão maior)', 18000, 0]],
+  relatos: [['Partida falhando, com cara de bateria fraca', 'Um dono de CG 160 Fan com 9 meses de uso relatou no Reclame Aqui.', 'Teste bateria e terminais antes de viajar.'], ['Painel falhando ao virar o guidão', 'Tutorial de oficina aponta mau contato no chicote (CG 160 2021).', 'Gire o guidão com a chave ligada e observe o painel.'], ['Carenagens e pontos de ferrugem', 'Citados em resumo de opiniões de donos da Fan 2021.', 'Lave e seque; reaperte carenagens.'], ['Pouco torque', 'Citado no mesmo resumo.', 'É característica do motor, não defeito.'], ['Desgaste cedo da balança, luz de injeção acesa, ruído no freio traseiro e câmbio', 'Relatos de donos de CG 160, sem ano definido.', 'Se notar, registre e leve à concessionária.'], ['Freio pouco firme', 'Opiniões de donos de CG 150/160, de anos variados.', 'Confira a regulagem e as folgas.']]
+};
+const nomeModelo = v => `${v.marca || v.nome} ${v.ano || ''}`.trim();
+const modeloDe = v => v.tipo === 'moto' && /(cg|fan|titan)\W*160|160\W*(fan|titan)/i.test(`${v.marca} ${v.nome}`) && (!v.ano || +v.ano === 2021) && !/start|cargo/i.test(`${v.marca} ${v.nome}`) ? FAN : null;
+function aplicarManual(v) {
+  const m = modeloDe(v); if (!m) return;
+  const antigos = db.plano.filter(p => p.veiculo === v.id);
+  const usado = p => p.ultData || p.ultKm !== '' || db.manutencoes.some(x => x.item === p.id);
+  const chave = n => n.toLowerCase().split(/[ :(]/).slice(0, 2).join(' ');
+  const manter = new Set();
+  m.plano.forEach(([nome, km, meses]) => {
+    const p = antigos.find(x => !manter.has(x.id) && chave(x.nome) === chave(nome));
+    if (p) { Object.assign(p, { nome, km, meses }); manter.add(p.id); }
+    else { const n = { id: uid(), veiculo: v.id, nome, km, meses, ultData: '', ultKm: '' }; db.plano.push(n); manter.add(n.id); }
+  });
+  db.plano = db.plano.filter(p => p.veiculo !== v.id || manter.has(p.id) || usado(p));
+  Object.entries(m.padrao).forEach(([k, val]) => { if (!v[k]) v[k] = val; });
+  v.manual = 1;
+}
+const busca = q => 'https://www.google.com/search?q=' + encodeURIComponent(q);
+const link = (url, t) => `<div class="acts"><a href="${esc(url)}" target="_blank" rel="noopener" style="flex:1"><button type="button" style="width:100%">${t}</button></a></div>`;
+function fichaModelo() {
+  const v = atual(); if (!v) return semVeiculo();
+  const m = modeloDe(v), n = nomeModelo(v);
+  if (!m) return caixa(esc(n), vazio('Ainda não tenho a ficha deste modelo dentro do app. O app não pesquisa sozinho: use os botões abaixo ou peça para eu incluir o modelo.') + link(busca(`manual do proprietário ${n} pdf`), 'Procurar o manual') + link(busca(`${n} problemas relatados por donos`), 'Procurar relatos') + link(busca(`recall ${n}`), 'Procurar recall'));
+  return seletor() + caixa(m.nome, (v.manual ? vazio('Plano de manutenção do manual em uso.') : vazio('Seu cadastro ainda usa o plano genérico.') + `<div class="acts">${bt('Usar o plano do manual', () => { aplicarManual(v); commit(); toast('Plano atualizado'); }, 'pri')}</div>`) + m.ficha.map(([k, t]) => `<details><summary>${k}</summary><p>${t}</p></details>`).join('') + link(m.manual, 'Abrir o manual oficial (PDF)'), 'wide')
+    + caixa('O que donos relataram', vazio('São relatos soltos na internet, sem estatística. Não quer dizer que a sua vai ter.') + m.relatos.map(([t, o, d]) => `<details><summary>${t}</summary><p class="small">${o}</p><p>${d}</p></details>`).join(''))
+    + caixa('Recall', vazio('Nas buscas de 28/12/2026 não achei recall para a Fan 2021. O recall do garfo vale para motos fabricadas de maio/2017 a abril/2018. Confirme pelo chassi na Honda (0800 701 3432).') + link(busca('recall Honda CG 160 Fan 2021'), 'Verificar novamente'));
+}
+
+/* ---------- quilometragem: registro a cada entrada e relatório do período ---------- */
+const leiturasDe = v => db.leituras.filter(x => x.veiculo === v.id).sort((a, b) => a.data.localeCompare(b.data) || a.km - b.km);
+/* todos os pontos (data, km) conhecidos do veículo */
+const pontosKm = v => [...db.leituras, ...db.abastecimentos, ...db.manutencoes, ...db.percursos].filter(x => x.veiculo === v.id && +x.km).map(x => ({ data: x.data, km: +x.km })).sort((a, b) => a.data.localeCompare(b.data) || a.km - b.km);
+/* média por dia dos últimos 180 dias; precisa de pelo menos 7 dias de histórico */
+function kmDia(v) {
+  const l = pontosKm(v).filter(p => p.data >= addDias(hoje(), -180)); if (l.length < 2) return 0;
+  const a = l[0], b = l[l.length - 1], d = dias(a.data, b.data);
+  return d >= 7 && b.km > a.km ? (b.km - a.km) / d : 0;
+}
+const previsao = (v, falta) => { const r = kmDia(v); return r && falta > 0 && falta / r < 1500 ? ' · por volta de ' + br(addDias(hoje(), Math.ceil(falta / r))) : ''; };
+/* próximo marco de cada item por km: pelo registro, ou pelos múltiplos do intervalo */
+function proximos(v) {
+  const km = kmAtual(v);
+  return db.plano.filter(p => p.veiculo === v.id && +p.km).map(p => {
+    const u = ultima(p), tem = u.ultKm !== '' && u.ultKm != null;
+    const alvo = tem ? +u.ultKm + +p.km : (Math.floor(km / p.km) + 1) * p.km;
+    return { p, alvo, falta: alvo - km, tem };
+  }).sort((a, b) => a.falta - b.falta);
+}
+function relatorio(v, antes, depois) {
+  const rod = antes ? depois.km - antes.km : 0, d = antes ? dias(antes.data, depois.data) : 0;
+  const plano = db.plano.filter(p => p.veiculo === v.id);
+  const venc = plano.map(p => ({ p, s: situacao(p, v) })).filter(x => x.s.cls === 'red' || x.s.cls === 'warn');
+  const cruzou = antes ? plano.filter(p => +p.km && ultima(p).ultKm === '' && Math.floor(depois.km / p.km) > Math.floor(antes.km / p.km)) : [];
+  const gasto = antes ? gastos().filter(x => x.veiculo === v.id && x.data > antes.data && x.data <= depois.data).reduce((a, x) => a + x.valor, 0) : 0;
+  const c = consumos(v), kml = c.length ? media(c.map(x => x.kml)) : 0;
+  const li = l => l.length ? '<ul>' + l.map(t => `<li>${t}</li>`).join('') + '</ul>' : '';
+  const dl = $('#dlg');
+  dl.innerHTML = `<h2>Seu relatório · ${dec(depois.km, 0)} km</h2>`
+    + (antes ? `<p>Desde ${br(antes.data)}: <b>${dec(rod, 0)} km</b> em ${d} dia(s)${d > 0 ? ` (${dec(rod / d, 1)} km por dia)` : ''}.${kml && rod ? ` Cerca de ${dec(rod / kml, 1)} L de combustível.` : ''}${gasto ? ` Gastos registrados: ${brl(gasto)}.` : ''}</p>` : '<p>Primeira leitura guardada. No próximo registro eu comparo.</p>')
+    + (venc.length ? '<h3 class="red">Fazer agora</h3>' + li(venc.map(x => `${esc(x.p.nome)}: ${x.s.resta}`)) : '')
+    + (cruzou.length ? '<h3 class="warn">Você passou destes marcos do manual. Foi feito?</h3>' + li(cruzou.map(p => `${esc(p.nome)} (a cada ${dec(+p.km, 0)} km)`)) + '<p class="small">Registre em Revisão para o app parar de perguntar.</p>' : '')
+    + '<h3>Próximos</h3>' + li(proximos(v).filter(x => x.falta >= 0).slice(0, 5).map(x => `${esc(x.p.nome)}: aos ${dec(x.alvo, 0)} km (faltam ${dec(x.falta, 0)})${previsao(v, x.falta)}`))
+    + `<p class="small">Calibre os pneus ${v.libras ? '(' + esc(v.libras) + ') ' : ''}e confira óleo, freios e luzes.</p><button type="button" class="pri" id="okr" style="width:100%">Entendi</button>`;
+  dl.querySelector('#okr').onclick = () => dl.close();
+  if (!dl.open) dl.showModal();
+}
+function registrarKm(v) {
+  if (!v) return;
+  const antes = leiturasDe(v).pop() || (kmAtual(v) ? { data: pontosKm(v).pop()?.data || hoje(), km: kmAtual(v) } : null);
+  form(`Quantos km tem ${v.nome} hoje?`, [{ k: 'km', t: antes ? `Último: ${dec(antes.km, 0)} km em ${br(antes.data)}` : 'Km no painel', tipo: 'number', req: true }], {}, o => {
+    const km = +o.km;
+    if (!(km >= 0)) return false;
+    if (antes && km < antes.km && !confirm(`${dec(km, 0)} é menor que o último (${dec(antes.km, 0)}). Corrigir mesmo assim?`)) return false;
+    if (antes && km < antes.km) { db.leituras = db.leituras.filter(x => x.veiculo !== v.id || x.km <= km); v.km = km; }
+    db.leituras = db.leituras.filter(x => !(x.veiculo === v.id && x.data === hoje()));
+    const nova = { id: uid(), veiculo: v.id, data: hoje(), km }; db.leituras.push(nova);
+    setTimeout(() => relatorio(v, antes && km >= antes.km ? antes : null, nova), 50);
+  });
+}
+function painelKm(v) {
+  const r = kmDia(v), p = pontosKm(v), mes = hoje().slice(0, 7);
+  const meses = [...Array(6)].map((_, i) => addMeses(mes + '-01', i - 5).slice(0, 7));
+  const fimDe = m => Math.max(0, ...p.filter(x => x.data.slice(0, 7) <= m).map(x => x.km));
+  const noMes = m => { const antes = fimDe(addMeses(m + '-01', -1).slice(0, 7)) || (p.find(x => x.data.startsWith(m))?.km || 0); return Math.max(0, fimDe(m) - antes); };
+  const ab = db.abastecimentos.filter(x => x.veiculo === v.id), sv = db.manutencoes.filter(x => x.veiculo === v.id), g = gastos().filter(x => x.veiculo === v.id);
+  return caixa('Meus km por mês', grafico(meses.map(m => [m.slice(5) + '/' + m.slice(2, 4), noMes(m)]), n => dec(n, 0)) + linha('Média por dia', r ? dec(r, 1) + ' km' : 'aguardando 7 dias') + linha('Rodados desde o 1º registro', p.length > 1 ? dec(Math.max(...p.map(x => x.km)) - p[0].km, 0) + ' km' : '—'))
+    + caixa('Tudo que você já fez', linha('Abastecimentos', `${ab.length} · ${dec(ab.reduce((a, x) => a + (+x.litros || 0), 0), 1)} L`) + linha('Serviços', sv.length) + linha('Vistorias', db.vistorias.filter(x => x.veiculo === v.id).length) + linha('Gasto total', brl(g.reduce((a, x) => a + x.valor, 0))))
+    + caixa('Próximas revisões', proximos(v).slice(0, 6).map(x => linha(`${esc(x.p.nome)}<div class="small">aos ${dec(x.alvo, 0)} km${previsao(v, x.falta)}${x.tem ? '' : ' · marco do manual, sem registro seu'}</div>`, x.falta < 0 ? `<span class="tag red">passou</span>` : dec(x.falta, 0) + ' km')).join('') || vazio('Sem itens por km.'))
+    + caixa('Leituras de km', porData(leiturasDe(v)).slice(0, 8).map(x => linha(br(x.data), dec(x.km, 0) + ' km', () => { if (confirm('Excluir esta leitura?')) { db.leituras = db.leituras.filter(q => q.id !== x.id); commit(); } })).join('') || vazio('Nenhuma ainda.'));
+}
 const T = v => v.tipo === 'moto' ? '🏍️' : '🚗';
 const atual = () => db.veiculos.find(v => v.id === db.cfg.veiculo) || db.veiculos[0];
 const doV = c => db[c].filter(x => x.veiculo === atual()?.id);
 const porData = l => [...l].sort((a, b) => b.data.localeCompare(a.data) || (b.km || 0) - (a.km || 0));
-const kmAtual = v => Math.max(+v.km || 0, ...db.abastecimentos.filter(x => x.veiculo === v.id).map(x => +x.km || 0), ...db.manutencoes.filter(x => x.veiculo === v.id).map(x => +x.km || 0));
+const kmAtual = v => Math.max(+v.km || 0, ...db.abastecimentos.filter(x => x.veiculo === v.id).map(x => +x.km || 0), ...db.manutencoes.filter(x => x.veiculo === v.id).map(x => +x.km || 0), ...db.leituras.filter(x => x.veiculo === v.id).map(x => +x.km || 0));
 
 /* intervalos de partida (média do mercado). O manual do veículo manda. [nome, km, meses] */
 const PLANO = {
@@ -63,8 +164,8 @@ function consumos(v) {
 const media = l => l.length ? l.reduce((a, b) => a + b, 0) / l.length : 0;
 
 /* ---------- formulários ---------- */
-const CV = [{ k: 'nome', t: 'Apelido', req: true }, { k: 'tipo', t: 'Tipo', tipo: 'select', op: [['carro', 'Carro'], ['moto', 'Moto']] }, { k: 'marca', t: 'Marca e modelo' }, { k: 'ano', t: 'Ano de fabricação', tipo: 'number' }, { k: 'placa', t: 'Placa' }, { k: 'km', t: 'Quilometragem atual', tipo: 'number' }, { k: 'cor', t: 'Cor' }, { k: 'combustivel', t: 'Combustível', tipo: 'select', op: ['Flex', 'Gasolina', 'Etanol', 'Diesel', 'Elétrico'] }, { k: 'tanque', t: 'Tanque (litros)', tipo: 'number' }, { k: 'venal', t: 'Valor venal/FIPE (R$), para estimar o IPVA', tipo: 'money' }, { k: 'ipva', t: 'Valor oficial do IPVA 2027 (se já consultou)', tipo: 'money' }, { k: 'oleo', t: 'Óleo (tipo e quantidade, do manual)' }, { k: 'pneu', t: 'Medida dos pneus' }, { k: 'libras', t: 'Calibragem (dianteiro / traseiro)' }, { k: 'seguradora', t: 'Seguradora e telefone 24h' }, { k: 'seguroFim', t: 'Seguro vence em', tipo: 'date' }, { k: 'obs', t: 'Observações (chassi, Renavam, filtros…)', tipo: 'area' }];
-const novoVeiculo = item => editar('veiculos', 'veículo', CV, item, { tipo: 'carro' }, v => { db.cfg.veiculo = v.id; if (!item) criarPlano(v); });
+const CV = [{ k: 'nome', t: 'Apelido ou nome (ex.: Fan 160)', req: true }, { k: 'tipo', t: 'Tipo', tipo: 'select', op: [['carro', 'Carro'], ['moto', 'Moto']] }, { k: 'marca', t: 'Marca e modelo' }, { k: 'ano', t: 'Ano de fabricação', tipo: 'number' }, { k: 'placa', t: 'Placa' }, { k: 'km', t: 'Quilometragem atual', tipo: 'number' }, { k: 'cor', t: 'Cor' }, { k: 'combustivel', t: 'Combustível', tipo: 'select', op: ['Flex', 'Gasolina', 'Etanol', 'Diesel', 'Elétrico'] }, { k: 'tanque', t: 'Tanque (litros)', tipo: 'number' }, { k: 'venal', t: 'Valor venal/FIPE (R$), para estimar o IPVA', tipo: 'money' }, { k: 'ipva', t: 'Valor oficial do IPVA 2027 (se já consultou)', tipo: 'money' }, { k: 'oleo', t: 'Óleo (tipo e quantidade, do manual)' }, { k: 'pneu', t: 'Medida dos pneus' }, { k: 'libras', t: 'Calibragem (dianteiro / traseiro)' }, { k: 'seguradora', t: 'Seguradora e telefone 24h' }, { k: 'seguroFim', t: 'Seguro vence em', tipo: 'date' }, { k: 'obs', t: 'Observações (chassi, Renavam, filtros…)', tipo: 'area' }];
+const novoVeiculo = item => editar('veiculos', 'veículo', CV, item, { tipo: 'carro' }, v => { db.cfg.veiculo = v.id; if (!item) criarPlano(v); if (!v.manual) aplicarManual(v); });
 const precisa = () => { if (atual()) return true; novoVeiculo(); return false; };
 const dv = () => ({ veiculo: atual().id, data: hoje(), km: kmAtual(atual()) || '' });
 const CA = [{ k: 'data', t: 'Data', tipo: 'date', req: true }, { k: 'km', t: 'Km no painel', tipo: 'number', req: true }, { k: 'comb', t: 'Combustível', tipo: 'select', op: ['Gasolina', 'Etanol', 'Diesel', 'Gasolina aditivada'] }, { k: 'litros', t: 'Litros (ou informe preço e total)', tipo: 'number' }, { k: 'preco', t: 'Preço por litro (R$)', tipo: 'money' }, { k: 'total', t: 'Total pago (R$)', tipo: 'money', req: true }, { k: 'furo', t: 'Esqueci de registrar o abastecimento anterior', tipo: 'check' }, { k: 'cheio', t: 'Encheu o tanque', tipo: 'check', v: true }, { k: 'posto', t: 'Posto' }];
@@ -135,11 +236,11 @@ function vInicio() {
   const prox = obrigacoes(v).sort((a, b) => a.data.localeCompare(b.data)).slice(0, 4), pt = pontos();
   const meses = [...Array(6)].map((_, i) => addMeses(mes + '-01', i - 5).slice(0, 7));
   return seletor() + `<div class="hero">${T(v)} ${esc(v.marca || v.nome)} ${esc(v.placa || '')}<big>${dec(kmAtual(v), 0)} km</big><div class="small">${alertas.length ? alertas.length + ' item(ns) pedindo atenção' : sem ? sem + ' itens sem registro: preencha em Manutenção' : 'Manutenção em dia'}</div></div>`
-    + `<div class="acts" style="margin-bottom:12px">${bt('⛽ Abasteci', () => abastecer(), 'pri')}${bt('🔧 Serviço', () => manutencao())}${bt('💸 Despesa', () => despesa())}${bt('Atualizar km', () => form('Quilometragem', [{ k: 'km', t: 'Km no painel', tipo: 'number', req: true }], { km: kmAtual(v) }, o => { v.km = o.km; }))}</div>`
+    + `<div class="acts" style="margin-bottom:12px">${bt('⛽ Abasteci', () => abastecer(), 'pri')}${bt('🔧 Serviço', () => manutencao())}${bt('💸 Despesa', () => despesa())}${bt('📍 Informar km', () => registrarKm(v))}</div>`
     + `<div class="kpis"><div class="box">Gasto no mês<b>${brl(g.filter(x => x.data.startsWith(mes)).reduce((a, x) => a + x.valor, 0))}</b></div><div class="box">Consumo médio<b>${c.length ? dec(media(c.map(x => x.kml))) + ' km/l' : '—'}</b></div><div class="box">Combustível por km<b>${c.length ? brl(media(c.map(x => x.rkm))) : '—'}</b></div><div class="box">Custo total por km<b>${custoKm(v) ? brl(custoKm(v)) : '—'}</b></div><div class="box">Autonomia (tanque cheio)<b>${c.length && +v.tanque ? dec(media(c.map(x => x.kml)) * v.tanque, 0) + ' km' : '—'}</b></div><div class="box">Pontos na CNH (12 m)<b class="${pt.p >= pt.lim * .7 ? 'red' : ''}">${pt.p} de ${pt.lim}</b></div></div><div class="grid">`
     + caixa('Próximos vencimentos', prox.length ? prox.map(o => linha(`${esc(o.t)}<div class="small">${br(o.data)} · ${quando(o.data)} ${o.valor ? '· ' + esc(o.valor) : ''}</div>`, '✓', () => { if (confirm('Marcar como pago/feito: ' + o.t + '?')) o.pagar(); })).join('') + vazio('Toque para marcar como pago.') : vazio('Nada pendente.'))
     + caixa('Pede atenção', alertas.length ? alertas.slice(0, 6).map(({ p, s }) => linha(`${esc(p.nome)}<div class="small">${s.resta}</div>`, `<span class="tag ${s.cls}">${s.txt}</span>`, () => manutencao(null, p.id))).join('') : vazio('Nenhum item vencido ou perto de vencer.'))
-    + lembretesCaixa() + caixa('Gastos dos últimos 6 meses', grafico(meses.map(m => [m.slice(5) + '/' + m.slice(2, 4), g.filter(x => x.data.startsWith(m)).reduce((a, x) => a + x.valor, 0)]), n => dec(n, 0)), 'wide') + '</div>';
+    + painelKm(v) + lembretesCaixa() + caixa('Gastos dos últimos 6 meses', grafico(meses.map(m => [m.slice(5) + '/' + m.slice(2, 4), g.filter(x => x.data.startsWith(m)).reduce((a, x) => a + x.valor, 0)]), n => dec(n, 0)), 'wide') + '</div>';
 }
 function postos(v) {
   const m = {}; db.abastecimentos.filter(a => a.veiculo === v.id && a.posto && +a.litros).forEach(a => { const k = a.posto.trim() + ' · ' + a.comb; m[k] = m[k] || [0, 0]; m[k][0] += +a.total; m[k][1] += +a.litros; });
@@ -200,7 +301,7 @@ const GUIA = [
   ['Toda semana', 'Calibragem com pneus frios, nível do óleo, vazamentos no chão, luzes e freios.'],
   ['Documentos', 'CNH e CRLV valem em formato digital no app CNH do Brasil (antes Carteira Digital de Trânsito). Baixe antes de sair, para abrir sem internet.']
 ];
-const vGuia = () => caixa('Guia rápido', GUIA.map(([t, x]) => `<details><summary>${t}</summary><p>${x}</p></details>`).join(''));
+const vGuia = () => (atual() ? fichaModelo() : semVeiculo()) + caixa('Guia rápido', GUIA.map(([t, x]) => `<details><summary>${t}</summary><p>${x}</p></details>`).join(''));
 function vMais() {
   const v = atual(), g = gastos(), ano = hoje().slice(0, 4);
   const porCat = {}; g.filter(x => x.data.startsWith(ano)).forEach(x => porCat[x.tipo] = (porCat[x.tipo] || 0) + x.valor);
@@ -214,6 +315,6 @@ function vMais() {
     + vAjustesBase() + '</div>';
 }
 /* excluir veículo leva junto os registros dele */
-const limpar = () => { const ids = new Set(db.veiculos.map(v => v.id)); ['abastecimentos', 'manutencoes', 'despesas', 'multas', 'plano', 'lembretes', 'percursos', 'receitas', 'vistorias'].forEach(c => db[c] = db[c].filter(x => ids.has(x.veiculo))); };
-iniciar({ id: 'garagem', nome: 'Minha Garagem', logo: '🚗', colecoes: ['veiculos', 'abastecimentos', 'manutencoes', 'despesas', 'multas', 'plano', 'lembretes', 'percursos', 'receitas', 'vistorias'], aoAbrir: limpar,
-  telas: [{ id: 'inicio', nome: 'Início', icone: '🏠', ver: vInicio }, { id: 'abast', nome: 'Tanque', titulo: 'Abastecimentos', icone: '⛽', ver: vAbast }, { id: 'manut', nome: 'Revisão', titulo: 'Manutenção', icone: '🔧', ver: vManut }, { id: 'docs', nome: 'Docs', titulo: 'Documentos e multas', icone: '📄', ver: vDocs }, { id: 'guia', nome: 'Guia', titulo: 'Guia e emergência', icone: '🆘', ver: vGuia }, { id: 'mais', nome: 'Mais', icone: '⚙️', ver: vMais }] });
+const limpar = () => { const ids = new Set(db.veiculos.map(v => v.id)); ['abastecimentos', 'manutencoes', 'despesas', 'multas', 'plano', 'lembretes', 'percursos', 'receitas', 'vistorias', 'leituras'].forEach(c => db[c] = db[c].filter(x => ids.has(x.veiculo))); };
+iniciar({ id: 'garagem', nome: 'Minha Garagem', logo: '🚗', colecoes: ['veiculos', 'abastecimentos', 'manutencoes', 'despesas', 'multas', 'plano', 'lembretes', 'percursos', 'receitas', 'vistorias', 'leituras'], aoAbrir: () => { limpar(); const tinha = atual(); if (tinha) setTimeout(() => { if (!locked && !$('#dlg').open) registrarKm(atual()); }, 400); },
+  telas: [{ id: 'inicio', nome: 'Início', icone: '🏠', ver: vInicio }, { id: 'abast', nome: 'Tanque', titulo: 'Abastecimentos', icone: '⛽', ver: vAbast }, { id: 'manut', nome: 'Revisão', titulo: 'Manutenção', icone: '🔧', ver: vManut }, { id: 'docs', nome: 'Docs', titulo: 'Documentos e multas', icone: '📄', ver: vDocs }, { id: 'guia', nome: 'Moto/Guia', titulo: 'Ficha e guia', icone: '📘', ver: vGuia }, { id: 'mais', nome: 'Mais', icone: '⚙️', ver: vMais }] });
